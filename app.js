@@ -461,7 +461,7 @@ async function openEditor(kind, arg) {
     if (full()) return;
     let tempUrl;
     if (!thumb) {
-      try { const { blob } = await getBlob(); const d = await decode(blob); tempUrl = thumb = d.url; ar = d.im.naturalWidth / d.im.naturalHeight; getBlob = async () => ({ blob }); }
+      try { const got = await getBlob(); const d = await decode(got.blob); tempUrl = thumb = d.url; ar = d.im.naturalWidth / d.im.naturalHeight; getBlob = async () => got; }
       catch (e) { toast(e.message); return; }
     }
     ar = clamp(ar || 1, 0.1, 10);
@@ -474,7 +474,7 @@ async function openEditor(kind, arg) {
       const got = await getBlob(), { im, url } = await decode(got.blob);
       const src = await db.saveImage(await shrink(im));
       URL.revokeObjectURL(url);
-      const extra = { src, ...(got.url && { url: got.url }) };
+      const from = await got.url, extra = { src, ...(from && { url: from }) };
       const now = find(i.id);
       Object.assign(i, extra); i.ar = clamp(im.naturalWidth / im.naturalHeight, 0.1, 10);
       uploading.delete(i.id);
@@ -498,6 +498,14 @@ async function openEditor(kind, arg) {
   };
   const addHit = (hit, ar, at) => addPhoto(() => db.fetchHit(hit), { thumb: hit.thumb, ar, at });
 
+  // Başka siteden kopyalanan ya da sürüklenen resmin internet adresi
+  const imgSrc = html => { const s = html && new DOMParser().parseFromString(html, 'text/html').querySelector('img')?.getAttribute('src'); return /^https:/.test(s) ? s : ''; };
+  const withUrl = (blob, src) => addPhoto(async () => ({ blob, url: src && db.reachable(src).then(ok => (ok ? src : '')) }));
+  const addLink = (src, at) => addPhoto(async () => {
+    try { const got = await db.fetchHit({ full: src, thumb: src }); return db.sharable(src) ? got : { blob: got.blob }; }
+    catch { throw new Error('Bu site resmi sürüklemeye izin vermiyor. Resmi kopyala, burada Ctrl+V yap'); }
+  }, { at });
+
   /* ---------- arama paneli ---------- */
   const results = $('#results');
   let searchNo = 0, dragHit = null;
@@ -506,12 +514,16 @@ async function openEditor(kind, arg) {
     results.replaceChildren(el('p', { textContent: 'Fikir lazımsa:' }), el('div', { className: 'ideas' },
       ...list.map(([label, q]) => el('button', { textContent: label, onclick: () => { $('#q').value = q; runSearch(q); } }))));
   }
-  const google = q => el('div', { className: 'tip' }, el('a', { className: 'btn', textContent: 'Google Görseller’de ara', target: '_blank', rel: 'noopener noreferrer', href: 'https://www.google.com/search?udm=2&q=' + encodeURIComponent(q) }),
-    el('p', { textContent: 'Beğendiğin görsele sağ tıkla, kopyala, burada Ctrl+V yap.' }));
+  const outside = q => {
+    const link = (name, url) => el('a', { className: 'btn', textContent: name, target: '_blank', rel: 'noopener noreferrer', href: url + encodeURIComponent(q) });
+    return el('div', { className: 'outside' },
+      el('div', { className: 'row' }, link('Pinterest’te ara', 'https://www.pinterest.com/search/pins/?q='), link('Google’da ara', 'https://www.google.com/search?udm=2&q=')),
+      el('p', { textContent: 'Beğendiğin resmi panoya sürükle ya da kopyalayıp burada yapıştır.' }));
+  };
   async function runSearch(q) {
     const no = ++searchNo;
     let page = 0, pool = [], shown = 0;
-    results.replaceChildren(el('p', { textContent: 'Aranıyor' }));
+    results.replaceChildren(outside(q), el('p', { textContent: 'Aranıyor' }));
     const n = innerWidth <= 820 ? 3 : 2;
     const cols = Array.from({ length: n }, () => ({ e: el('div'), h: 0 }));
     const more = el('button', { className: 'more', textContent: 'Daha fazla göster', onclick: () => show() });
@@ -525,13 +537,13 @@ async function openEditor(kind, arg) {
         }
       } catch (e) {
         if (no !== searchNo) return;
-        if (!shown) results.replaceChildren(el('p', { textContent: e.message }), google(q));
+        if (!shown) results.replaceChildren(outside(q), el('p', { textContent: e.message }));
         else toast(e.message);
         page = Math.max(0, page - 1); more.disabled = false;
         return;
       }
-      if (!pool.length) { results.replaceChildren(el('p', { textContent: `“${q}” için bir şey çıkmadı. İngilizcesini dene.` }), google(q)); return; }
-      if (!shown) { results.replaceChildren(el('div', { className: 'cols' }, ...cols.map(c => c.e)), more, google(q)); results.scrollTop = 0; }
+      if (!pool.length) { results.replaceChildren(outside(q), el('p', { textContent: `“${q}” için bir şey çıkmadı. İngilizcesini dene.` })); return; }
+      if (!shown) { results.replaceChildren(outside(q), el('div', { className: 'cols' }, ...cols.map(c => c.e)), more); results.scrollTop = 0; }
       const batch = pool.slice(shown, shown + 30);
       shown += batch.length;
       for (const hit of batch) {
@@ -565,7 +577,7 @@ async function openEditor(kind, arg) {
       try {
         for (const c of await navigator.clipboard.read()) {
           const type = c.types.find(t => t.startsWith('image/'));
-          if (type) return addPhoto(async () => ({ blob: await c.getType(type) }));
+          if (type) return withUrl(await c.getType(type), c.types.includes('text/html') ? imgSrc(await (await c.getType('text/html')).text()) : '');
         }
         toast('Panoya kopyalanmış bir görsel yok');
       } catch { toast('Görseli kopyala, sonra burada Ctrl+V yap'); }
@@ -573,22 +585,28 @@ async function openEditor(kind, arg) {
     addEventListener('paste', e => {
       if (e.target.closest?.('input, [contenteditable=true], [contenteditable=plaintext-only]')) return;
       const files = [...e.clipboardData.files], text = e.clipboardData.getData('text/plain').trim();
-      if (files.length) { e.preventDefault(); addFiles(files); }
+      const src = imgSrc(e.clipboardData.getData('text/html'));
+      if (files.length === 1 && files[0].type.startsWith('image/')) { e.preventDefault(); withUrl(files[0], src); }
+      else if (files.length) { e.preventDefault(); addFiles(files); }
+      else if (/^https:\/\/\S+\.(jpe?g|png|webp)$/i.test(text)) { e.preventDefault(); addLink(text); }
       else if (text) { e.preventDefault(); addNote(text.slice(0, 1000)); }
     });
     addEventListener('dragover', e => {
-      const ok = dragHit || e.dataTransfer.types.includes('Files');
+      const ok = dragHit || e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes('text/html');
       if (!ok) return;
       e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
       boardEl.classList.toggle('drop', !!e.target.closest?.('#board'));
     });
     addEventListener('dragleave', e => { if (!e.relatedTarget) boardEl.classList.remove('drop'); });
     addEventListener('drop', e => {
-      if (!dragHit && !e.dataTransfer.files.length) return;
+      const src = dragHit ? '' : imgSrc(e.dataTransfer.getData('text/html'));
+      if (!dragHit && !src && !e.dataTransfer.files.length) return;
       e.preventDefault(); boardEl.classList.remove('drop');
       if (!e.target.closest?.('#board')) return;
       const at = world(e);
-      if (dragHit) addHit(dragHit.hit, dragHit.ar, at); else addFiles(e.dataTransfer.files, at);
+      if (dragHit) addHit(dragHit.hit, dragHit.ar, at);
+      else if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files, at);
+      else addLink(src, at);
       dragHit = null;
     });
   }
@@ -632,7 +650,7 @@ async function openEditor(kind, arg) {
     const missing = items.filter(i => i.type === 'photo' && !i.url).length;
     $('#view-link').value = location.href.split('#')[0] + '#/g/' + (editable ? await db.encodeBoard({ ...board, items }) : arg);
     $('#share-note').hidden = !missing;
-    $('#share-note').textContent = `Kendi eklediğin ${missing} fotoğraf bağlantıda görünmez. Panonun tamamını göndermek için Dışa aktar’ı kullan.`;
+    $('#share-note').textContent = `Kendi eklediğin fotoğraflardan ${missing} tanesi bağlantıda görünmez. Panonun tamamını göndermek için Dışa aktar’ı kullan.`;
     $('#share-dialog').showModal();
   };
   for (const b of document.querySelectorAll('[data-copy]')) b.onclick = async () => {

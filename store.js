@@ -86,6 +86,11 @@ export async function fetchHit(hit) {
   }
   throw err(502, 'Görsel alınamadı, başka birini dene');
 }
+// Başka siteden gelen resmin adresi paylaşım bağlantısında kullanılabilir mi?
+export const sharable = url => {
+  try { const u = new URL(url); return u.protocol === 'https:' && !u.username && url.length < 1000 && (!u.search || u.hostname.endsWith('.gstatic.com')); } catch { return false; }
+};
+export const reachable = async url => sharable(url) && getBlob(url).then(() => true, () => false);
 // Hiçbir panoda kullanılmayan, bir günden eski görselleri sil
 export async function cleanup() {
   const used = new Set((await getAll('boards')).flatMap(b => b.items.map(i => i.src)));
@@ -146,7 +151,7 @@ export async function search(q, page) {
   let found = await safe(commons(q, page));
   if (found.length < 15 && !failed && (en = await english(q))) found.push(...await safe(commons(en, page)));
   if (!found.length && !page) found = await openverse(en || q).catch(() => []);
-  if (!found.length && failed) throw err(503, 'Ücretsiz arama sınırı doldu. Birkaç dakika sonra dene ya da Google’dan kopyala');
+  if (!found.length && failed) throw err(503, 'Ücretsiz arama sınırı doldu. Birkaç dakika sonra dene ya da Pinterest’e bak');
   const seen = new Set();
   found = found.filter(x => /^https:/.test(x.full) && /^https:/.test(x.thumb) && !seen.has(x.full) && seen.add(x.full));
   if (!failed) cache.set(k, found);
