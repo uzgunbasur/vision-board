@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vision Board</title>
+<link rel="icon" href="/favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&family=Caveat:wght@600&family=Playpen+Sans:wght@500&display=swap">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<main id="home" hidden>
+  <section class="intro">
+    <div class="year" aria-hidden="true"></div>
+    <h1>Yeni yılda ne istiyorsan panona as.</h1>
+    <form id="create">
+      <label for="owner">Adın</label>
+      <div class="row">
+        <input id="owner" maxlength="30" required autocomplete="given-name">
+        <button class="primary">Panomu oluştur</button>
+      </div>
+    </form>
+  </section>
+  <section id="mine" hidden><h2>Senin panoların</h2><div class="boards"></div></section>
+  <section id="others" hidden><h2>Arkadaşlarının panoları</h2><div class="boards"></div></section>
+  <p class="fine">Buradaki panoları siteyi açabilen herkes görür. Düzenlemeyi sadece sahibi yapabilir.</p>
+</main>
+
+<div id="editor" hidden>
+  <header>
+    <a class="year small" href="/" aria-label="Ana sayfa"></a>
+    <a class="btn" href="/">Geri</a>
+    <input id="title" maxlength="60" aria-label="Pano başlığı" placeholder="Panona başlık yaz">
+    <span id="status" role="status"></span>
+    <button id="share">Paylaş</button>
+    <button id="export" class="primary">Dışa aktar</button>
+  </header>
+  <div id="work">
+    <div id="stage">
+      <div id="board">
+        <canvas id="cork"></canvas>
+        <div id="layer"></div>
+        <p id="empty" hidden></p>
+        <div id="tools" role="toolbar" aria-label="Seçili parça" hidden></div>
+      </div>
+    </div>
+    <div id="actions">
+      <button id="add-note">Not ekle</button>
+      <button id="paste">Görsel yapıştır</button>
+      <button id="upload">Fotoğraf yükle</button>
+      <button id="undo" disabled>Geri al</button>
+      <button id="redo" disabled>Yinele</button>
+      <input type="file" id="file" accept="image/*" multiple hidden>
+    </div>
+    <aside id="panel" aria-label="Görsel arama">
+      <form id="search" role="search">
+        <label for="q">Ne istiyorsun?</label>
+        <div class="row">
+          <input id="q" type="search" maxlength="100" placeholder="örnek: Toyota GT86" autocomplete="off" enterkeyhint="search">
+          <button class="primary">Ara</button>
+        </div>
+      </form>
+      <div id="results" aria-live="polite"></div>
+    </aside>
+  </div>
+</div>
+
+<dialog id="export-dialog" aria-labelledby="export-title">
+  <h2 id="export-title">Panon hazır</h2>
+  <img id="preview" alt="Panonun dışa aktarılmış hali">
+  <div class="row end">
+    <button data-close>Kapat</button>
+    <button id="copy-image">Resmi kopyala</button>
+    <button id="send-image" hidden>Gönder</button>
+    <a id="download" class="btn primary">PNG indir</a>
+  </div>
+</dialog>
+
+<dialog id="share-dialog" aria-labelledby="share-title">
+  <h2 id="share-title">Paylaş</h2>
+  <label for="view-link">Panonu göstermek için</label>
+  <div class="row"><input id="view-link" readonly><button data-copy="view-link">Kopyala</button></div>
+  <div id="edit-link-box">
+    <label for="edit-link">Başka bir cihazından düzenlemek için</label>
+    <div class="row"><input id="edit-link" readonly><button data-copy="edit-link">Kopyala</button></div>
+    <p class="fine">Bunu başkasına gönderme, açan kişi panonu değiştirebilir.</p>
+  </div>
+  <p class="fine" id="lan-note" hidden></p>
+  <div class="row end"><button data-close>Kapat</button></div>
+</dialog>
+
+<dialog id="delete-dialog" aria-labelledby="delete-title">
+  <h2 id="delete-title">Pano silinsin mi?</h2>
+  <p>Üzerindeki her şey gider, geri alınamaz.</p>
+  <div class="row end"><button data-close>Vazgeç</button><button id="delete-yes" class="primary">Panoyu sil</button></div>
+</dialog>
+
+<div id="toast" role="status" popover="manual"></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
