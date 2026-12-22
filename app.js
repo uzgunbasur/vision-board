@@ -518,7 +518,7 @@ async function openEditor(kind, arg) {
     const link = (name, url) => el('a', { className: 'btn', textContent: name, target: '_blank', rel: 'noopener noreferrer', href: url + encodeURIComponent(q) });
     return el('div', { className: 'outside' },
       el('div', { className: 'row' }, link('Pinterest’te ara', 'https://www.pinterest.com/search/pins/?q='), link('Google’da ara', 'https://www.google.com/search?udm=2&q=')),
-      el('p', { textContent: 'Beğendiğin resmi panoya sürükle ya da kopyalayıp burada yapıştır.' }));
+      el('p', { textContent: 'Beğendiğin resme sağ tıkla, kopyala, burada Ctrl+V yap.' }));
   };
   async function runSearch(q) {
     const no = ++searchNo;
