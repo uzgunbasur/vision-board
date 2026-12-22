@@ -1,4 +1,5 @@
 import { W, H, FRAME, PINS, NOTES, GRID_NOTE, layout, background, drawBoard, fontsReady } from './draw.js';
+import * as db from './store.js';
 
 const $ = s => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -19,22 +20,16 @@ function toast(msg) {
   toastTimer = setTimeout(() => t.hidePopover(), 3800);
 }
 
-async function call(url, opts = {}) {
-  let r;
-  try { r = await fetch(url, opts); } catch { throw Object.assign(new Error('Sunucuya ulaşılamıyor'), { status: 0 }); }
-  if (r.ok) return r;
-  const msg = await r.json().then(j => j.error, () => null);
-  throw Object.assign(new Error(msg || 'Bir şeyler ters gitti'), { status: r.status });
-}
-const json = async (url, opts) => (await call(url, opts)).json();
-
 for (const y of document.querySelectorAll('.year')) y.append(...String(nextYear).split('').map(c => el('span', { textContent: c })));
 for (const d of document.querySelectorAll('dialog')) d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-close]')) d.close(); });
 
-const boardId = location.pathname.match(/^\/p\/([\w-]+)/)?.[1];
-(boardId ? openEditor(boardId) : openHome()).catch(e => {
-  if (boardId && e.status === 404) $('#editor').hidden = true;
+const [, kind, arg] = location.hash.match(/^#\/([pg])\/([\w-]+)$/) || [];
+let beforeLeave = async () => {};
+addEventListener('hashchange', async () => { await beforeLeave(); location.reload(); });
+(kind ? openEditor(kind, arg) : openHome()).catch(e => {
+  $('#editor').hidden = true;
   $('#home').hidden = false;
+  if (kind) openHome().catch(() => {});
   toast(e.message);
 });
 
@@ -48,57 +43,42 @@ async function openHome() {
     const owner = $('#owner').value.trim();
     if (!owner) return;
     try {
-      const b = await json('/api/boards', { method: 'POST', body: JSON.stringify({ owner, title: `${nextYear} panom` }) });
+      const b = await db.createBoard(owner, `${nextYear} panom`);
       store.set('owner', owner);
-      store.set('keys', { ...store.get('keys', {}), [b.id]: b.key });
-      location.href = '/p/' + b.id;
+      location.hash = '#/p/' + b.id;
     } catch (err) { toast(err.message); }
   };
-  const [list] = await Promise.all([json('/api/boards'), fontsReady()]);
-  const keys = store.get('keys', {});
-  const fill = (sel, boards, mine) => {
+  await db.cleanup().catch(() => {});
+  const [mine, shared] = await Promise.all([db.listBoards(), db.listShared(), fontsReady()]);
+  const fill = (sel, boards, href, button, remove) => {
     $(sel).hidden = !boards.length;
     $(sel + ' .boards').replaceChildren(...boards.map(b => {
       const canvas = el('canvas');
-      drawBoard(canvas, b.items, 0.45);
-      const card = el('div', { className: 'card' }, el('a', { href: '/p/' + b.id }, canvas,
+      db.loadImages(b.items).then(() => drawBoard(canvas, b.items, 0.45));
+      const card = el('div', { className: 'card' }, el('a', { href: href(b) }, canvas,
         el('strong', { textContent: b.title || 'Başlıksız pano' }), el('small', { textContent: b.owner })));
-      if (mine) card.append(el('button', {
-        textContent: 'Sil', ariaLabel: `${b.title} panosunu sil`,
-        onclick: () => {
-          $('#delete-yes').onclick = async () => {
-            $('#delete-dialog').close();
-            try {
-              await call('/api/boards/' + b.id, { method: 'DELETE', headers: { 'x-key': keys[b.id] } });
-              const k = store.get('keys', {}); delete k[b.id]; store.set('keys', k);
-              card.remove();
-              $(sel).hidden = !$(sel + ' .boards').children.length;
-            } catch (err) { toast(err.message); }
-          };
-          $('#delete-dialog').showModal();
-        },
-      }));
+      card.append(el('button', { textContent: button, ariaLabel: `${b.title}: ${button}`, onclick: () => remove(b, async del => {
+        try { await del(b.id); card.remove(); $(sel).hidden = !$(sel + ' .boards').children.length; } catch (err) { toast(err.message); }
+      }) }));
       return card;
     }));
   };
-  fill('#mine', list.filter(b => keys[b.id]), true);
-  fill('#others', list.filter(b => !keys[b.id]), false);
+  fill('#mine', mine, b => '#/p/' + b.id, 'Sil', (b, go) => {
+    $('#delete-yes').onclick = () => { $('#delete-dialog').close(); go(db.deleteBoard); };
+    $('#delete-dialog').showModal();
+  });
+  fill('#others', shared, b => '#/g/' + b.data, 'Kaldır', (b, go) => go(db.forgetShared));
 }
 
 /* ================= düzenleyici ================= */
 
-async function openEditor(id) {
-  const hashKey = location.hash.match(/^#anahtar=([\w-]+)$/)?.[1];
-  if (hashKey) {
-    store.set('keys', { ...store.get('keys', {}), [id]: hashKey });
-    history.replaceState(null, '', location.pathname);
-  }
-  const key = store.get('keys', {})[id];
-  const editable = !!key;
+async function openEditor(kind, arg) {
+  const editable = kind === 'p', id = arg;
+  const first = editable ? await db.getBoard(arg) : await db.decodeBoard(arg);
   $('#editor').hidden = false;
   $('#editor').classList.toggle('view', !editable);
-
-  const [first] = await Promise.all([json('/api/boards/' + id), fontsReady()]);
+  if (!editable && !await db.getBoard(first.id).catch(() => null)) db.rememberShared({ ...first, data: arg }).catch(() => {});
+  await Promise.all([fontsReady(), editable && db.loadImages(first.items)]);
   let board = first, items = first.items;
   const els = new Map();      // parça kimliği -> DOM
   const uploading = new Map(); // parça kimliği -> geçici küçük resim
@@ -155,8 +135,8 @@ async function openEditor(id) {
     if (editing !== i.id) txt.textContent = L.lines.join('\n');
     txt.classList.toggle('hint', !value);
     if (i.type === 'photo') {
-      const img = e.querySelector('img'), src = uploading.get(i.id) || '/g/' + i.src;
-      if (img.getAttribute('src') !== src) img.src = src;
+      const img = e.querySelector('img'), src = uploading.get(i.id) || db.imageUrl(i);
+      if (src && img.getAttribute('src') !== src) img.src = src;
       img.style.width = L.iw + 'px'; img.style.height = L.ih + 'px';
       txt.style.top = 11 + L.ih + 8 + 'px'; txt.style.minHeight = L.lh + 'px';
       e.classList.toggle('loading', uploading.has(i.id));
@@ -190,25 +170,27 @@ async function openEditor(id) {
     saving = true; dirty = false;
     let retry = 0;
     try {
-      const r = await json('/api/boards/' + id, {
-        method: 'PUT', headers: { 'x-key': key },
-        body: JSON.stringify({ title: board.title, items: items.filter(i => !uploading.has(i.id)), rev: board.rev }),
-      });
+      const r = await db.putBoard(id, { title: board.title, items: items.filter(i => !uploading.has(i.id)), rev: board.rev });
       board.rev = r.rev;
       if (!dirty) status('Kaydedildi');
     } catch (e) {
       if (e.status === 409) {
         await reload().catch(() => {});
-        toast('Pano başka bir cihazda değişmiş, son hali yüklendi');
+        toast('Pano başka bir sekmede değişmiş, son hali yüklendi');
       } else if (e.status === 0 || e.status >= 500) {
-        dirty = true; retry = 4000; status('Kaydedilemedi, tekrar deneniyor');
+        dirty = true; retry = 4000; status(e.message);
       } else { status('Kaydedilemedi'); toast(e.message); }
     }
     saving = false;
     if (dirty) { clearTimeout(saveTimer); saveTimer = setTimeout(save, retry); }
   }
+  beforeLeave = async () => {
+    finishEdit();
+    if (editable) { while (saving) await new Promise(r => setTimeout(r, 30)); await save(); }
+  };
   async function reload() {
-    const b = await json('/api/boards/' + id);
+    const b = await db.getBoard(id);
+    await db.loadImages(b.items);
     if (dirty && b.rev === board.rev) return;
     const pending = items.filter(i => uploading.has(i.id));
     finishEdit(false);
@@ -217,14 +199,13 @@ async function openEditor(id) {
     setTitle(); render(); status('');
   }
   async function refresh() {
-    if (document.hidden || dirty || saving || editing || drag) return;
+    if (!editable || document.hidden || dirty || saving || editing || drag) return;
     try {
-      const b = await json('/api/boards/' + id);
+      const b = await db.getBoard(id);
       if (b.rev > board.rev && !dirty && !saving && !editing && !drag) await reload();
     } catch { /* bir sonraki denemede */ }
   }
   addEventListener('focus', refresh);
-  if (!editable) setInterval(refresh, 8000);
   addEventListener('beforeunload', e => { if (dirty || saving || uploading.size) e.preventDefault(); });
 
   /* ---------- geri al ---------- */
@@ -475,12 +456,12 @@ async function openEditor(id) {
     return new Promise((ok, no) => c.toBlob(b => (b ? ok(b) : no(new Error('Görsel hazırlanamadı'))), 'image/webp', 0.88));
   }
 
-  // getBlob: görselin kendisini getirir; thumb: o gelene kadar gösterilecek resim
+  // getBlob: görseli ve varsa internet adresini getirir; thumb: o gelene kadar gösterilecek resim
   async function addPhoto(getBlob, { thumb, ar, at } = {}) {
     if (full()) return;
     let tempUrl;
     if (!thumb) {
-      try { const blob = await getBlob(); const d = await decode(blob); tempUrl = thumb = d.url; ar = d.im.naturalWidth / d.im.naturalHeight; getBlob = async () => blob; }
+      try { const { blob } = await getBlob(); const d = await decode(blob); tempUrl = thumb = d.url; ar = d.im.naturalWidth / d.im.naturalHeight; getBlob = async () => ({ blob }); }
       catch (e) { toast(e.message); return; }
     }
     ar = clamp(ar || 1, 0.1, 10);
@@ -490,18 +471,19 @@ async function openEditor(id) {
     place(i, at); items.push(i); render(); select(i.id); reveal(i);
     els.get(i.id).focus({ preventScroll: true });
     try {
-      const { im, url } = await decode(await getBlob());
-      const { src } = await json('/api/upload', { method: 'POST', body: await shrink(im) });
+      const got = await getBlob(), { im, url } = await decode(got.blob);
+      const src = await db.saveImage(await shrink(im));
       URL.revokeObjectURL(url);
+      const extra = { src, ...(got.url && { url: got.url }) };
       const now = find(i.id);
-      i.src = src; i.ar = clamp(im.naturalWidth / im.naturalHeight, 0.1, 10);
+      Object.assign(i, extra); i.ar = clamp(im.naturalWidth / im.naturalHeight, 0.1, 10);
       uploading.delete(i.id);
       // geri al/yinele kayıtlarında da kaynağı doldur
-      const patch = s => JSON.stringify(JSON.parse(s).map(x => (x.id === i.id ? { ...x, src, ar: i.ar } : x)));
+      const patch = s => JSON.stringify(JSON.parse(s).map(x => (x.id === i.id ? { ...x, ...extra, ar: i.ar } : x)));
       for (const h of [past, future]) h.forEach((s, n) => { h[n] = patch(s); });
       if (drag) drag.before = patch(drag.before);
       if (editing) editBefore = patch(editBefore);
-      if (now) { now.src = src; now.ar = i.ar; paint(now); placeTools(); changed(); }
+      if (now) { Object.assign(now, extra); now.ar = i.ar; paint(now); placeTools(); changed(); }
     } catch (e) {
       uploading.delete(i.id);
       items = items.filter(x => x.id !== i.id);
@@ -512,9 +494,9 @@ async function openEditor(id) {
   const addFiles = (files, at) => {
     const pics = [...files].filter(f => f.type.startsWith('image/'));
     if (files.length && !pics.length) toast('Sadece resim dosyası ekleyebilirsin');
-    pics.forEach((f, n) => addPhoto(async () => f, { at: at && { x: at.x + n * 40, y: at.y + n * 40 } }));
+    pics.forEach((f, n) => addPhoto(async () => ({ blob: f }), { at: at && { x: at.x + n * 40, y: at.y + n * 40 } }));
   };
-  const addHit = (hit, ar, at) => addPhoto(async () => (await call('/api/pick/' + hit.id)).blob(), { thumb: hit.thumb, ar, at });
+  const addHit = (hit, ar, at) => addPhoto(() => db.fetchHit(hit), { thumb: hit.thumb, ar, at });
 
   /* ---------- arama paneli ---------- */
   const results = $('#results');
@@ -522,9 +504,10 @@ async function openEditor(id) {
   function ideas() {
     const list = [['Hayalindeki ev', 'modern villa'], ['Spor araba', 'sports car'], ['Fit vücut', 'gym workout'], ['Japonya gezisi', 'Kyoto Japan'], ['Oyun odası', 'gaming setup'], ['Köpek', 'golden retriever puppy'], ['Tatil', 'tropical beach'], ['Mezuniyet', 'graduation cap']];
     results.replaceChildren(el('p', { textContent: 'Fikir lazımsa:' }), el('div', { className: 'ideas' },
-      ...list.map(([label, q]) => el('button', { textContent: label, onclick: () => { $('#q').value = q; runSearch(q); } }))),
-      el('p', { className: 'tip', textContent: 'İngilizce aratınca daha çok sonuç çıkar.' }));
+      ...list.map(([label, q]) => el('button', { textContent: label, onclick: () => { $('#q').value = q; runSearch(q); } }))));
   }
+  const google = q => el('div', { className: 'tip' }, el('a', { className: 'btn', textContent: 'Google Görseller’de ara', target: '_blank', rel: 'noopener noreferrer', href: 'https://www.google.com/search?udm=2&q=' + encodeURIComponent(q) }),
+    el('p', { textContent: 'Beğendiğin görsele sağ tıkla, kopyala, burada Ctrl+V yap.' }));
   async function runSearch(q) {
     const no = ++searchNo;
     let page = 0, pool = [], shown = 0;
@@ -536,19 +519,19 @@ async function openEditor(id) {
       more.disabled = true;
       try {
         if (shown >= pool.length) {
-          const next = await json(`/api/search?q=${encodeURIComponent(q)}&p=${page++}`);
+          const next = await db.search(q, page++);
           if (no !== searchNo) return;
           pool.push(...next);
         }
       } catch (e) {
         if (no !== searchNo) return;
-        if (!shown) results.replaceChildren(el('p', { textContent: e.message }));
+        if (!shown) results.replaceChildren(el('p', { textContent: e.message }), google(q));
         else toast(e.message);
         page = Math.max(0, page - 1); more.disabled = false;
         return;
       }
-      if (!pool.length) { results.replaceChildren(el('p', { textContent: `“${q}” için bir şey çıkmadı. İngilizcesini dene.` })); return; }
-      if (!shown) { results.replaceChildren(el('div', { className: 'cols' }, ...cols.map(c => c.e)), more); results.scrollTop = 0; }
+      if (!pool.length) { results.replaceChildren(el('p', { textContent: `“${q}” için bir şey çıkmadı. İngilizcesini dene.` }), google(q)); return; }
+      if (!shown) { results.replaceChildren(el('div', { className: 'cols' }, ...cols.map(c => c.e)), more, google(q)); results.scrollTop = 0; }
       const batch = pool.slice(shown, shown + 30);
       shown += batch.length;
       for (const hit of batch) {
@@ -582,7 +565,7 @@ async function openEditor(id) {
       try {
         for (const c of await navigator.clipboard.read()) {
           const type = c.types.find(t => t.startsWith('image/'));
-          if (type) return addPhoto(() => c.getType(type));
+          if (type) return addPhoto(async () => ({ blob: await c.getType(type) }));
         }
         toast('Panoya kopyalanmış bir görsel yok');
       } catch { toast('Görseli kopyala, sonra burada Ctrl+V yap'); }
@@ -644,14 +627,12 @@ async function openEditor(id) {
 
   /* ---------- paylaş ---------- */
   $('#share').onclick = async () => {
-    const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
-    const { lan } = local ? await json('/api/info').catch(() => ({})) : {};
-    const url = (lan || location.origin) + '/p/' + id;
-    $('#view-link').value = url;
-    $('#edit-link').value = `${url}#anahtar=${key}`;
-    $('#edit-link-box').hidden = !editable;
-    $('#lan-note').hidden = !local;
-    $('#lan-note').textContent = lan ? 'Bu bağlantılar, bu bilgisayar açıkken ve aynı Wi-Fi ağındayken çalışır.' : 'Bu bağlantılar şu an sadece bu bilgisayarda açılır.';
+    finishEdit();
+    if (uploading.size) { toast('Bir görsel hâlâ yükleniyor, birazdan tekrar dene'); return; }
+    const missing = items.filter(i => i.type === 'photo' && !i.url).length;
+    $('#view-link').value = location.href.split('#')[0] + '#/g/' + (editable ? await db.encodeBoard({ ...board, items }) : arg);
+    $('#share-note').hidden = !missing;
+    $('#share-note').textContent = `Kendi eklediğin ${missing} fotoğraf bağlantıda görünmez. Panonun tamamını göndermek için Dışa aktar’ı kullan.`;
     $('#share-dialog').showModal();
   };
   for (const b of document.querySelectorAll('[data-copy]')) b.onclick = async () => {
@@ -663,4 +644,5 @@ async function openEditor(id) {
   };
 
   setTitle(); resize(); render();
+  if (!editable) { await db.loadImages(items); render(); }
 }

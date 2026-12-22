@@ -1,3 +1,4 @@
+import { imageUrl } from './store.js';
 // Pano ölçüleri, metin yerleşimi ve canvas çizimi. Ekran ve dışa aktarma aynı hesapları kullanır.
 export const W = 1600, H = 1090, FRAME = 28;
 export const PAD = 11;
@@ -123,15 +124,17 @@ export function background(scale) {
 /* ---------- pano çizimi ---------- */
 
 const imgs = new Map();
-export function loadImage(src) {
-  if (!imgs.has(src)) {
-    imgs.set(src, new Promise((ok, no) => {
+function loadImage(i) {
+  const url = imageUrl(i);
+  if (!url) return null;
+  if (!imgs.has(url)) {
+    imgs.set(url, new Promise((ok, no) => {
       const im = new Image();
-      im.onload = () => ok(im); im.onerror = () => { imgs.delete(src); no(new Error('Görsel yüklenemedi')); };
-      im.src = '/g/' + src;
+      im.onload = () => ok(im); im.onerror = () => { imgs.delete(url); no(new Error('Görsel yüklenemedi')); };
+      im.src = url;
     }));
   }
-  return imgs.get(src);
+  return imgs.get(url);
 }
 
 export async function fontsReady() {
@@ -143,7 +146,7 @@ export async function fontsReady() {
 }
 
 export async function drawBoard(canvas, items, scale) {
-  const loaded = await Promise.all(items.map(i => (i.type === 'photo' ? loadImage(i.src).catch(() => null) : null)));
+  const loaded = await Promise.all(items.map(i => (i.type === 'photo' ? loadImage(i)?.catch(() => null) : null)));
   const back = background(scale);
   canvas.width = back.width; canvas.height = back.height;
   const g = canvas.getContext('2d');

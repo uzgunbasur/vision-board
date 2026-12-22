@@ -2,13 +2,15 @@
 <html lang="tr">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data: https:; connect-src 'self' blob: https:; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vision Board</title>
-<link rel="icon" href="/favicon.svg">
+<link rel="icon" href="favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&family=Caveat:wght@600&family=Playpen+Sans:wght@500&display=swap">
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 
@@ -26,13 +28,13 @@
   </section>
   <section id="mine" hidden><h2>Senin panoların</h2><div class="boards"></div></section>
   <section id="others" hidden><h2>Arkadaşlarının panoları</h2><div class="boards"></div></section>
-  <p class="fine">Buradaki panoları siteyi açabilen herkes görür. Düzenlemeyi sadece sahibi yapabilir.</p>
+  <p class="fine">Panon sadece bu tarayıcıda saklanır, tarayıcı verilerini silersen gider. Arkadaşına göstermek için panonu açıp Paylaş’a bas.</p>
 </main>
 
 <div id="editor" hidden>
   <header>
-    <a class="year small" href="/" aria-label="Ana sayfa"></a>
-    <a class="btn" href="/">Geri</a>
+    <a class="year small" href="#/" aria-label="Ana sayfa"></a>
+    <a class="btn" href="#/">Geri</a>
     <input id="title" maxlength="60" aria-label="Pano başlığı" placeholder="Panona başlık yaz">
     <span id="status" role="status"></span>
     <button id="share">Paylaş</button>
@@ -83,12 +85,8 @@
   <h2 id="share-title">Paylaş</h2>
   <label for="view-link">Panonu göstermek için</label>
   <div class="row"><input id="view-link" readonly><button data-copy="view-link">Kopyala</button></div>
-  <div id="edit-link-box">
-    <label for="edit-link">Başka bir cihazından düzenlemek için</label>
-    <div class="row"><input id="edit-link" readonly><button data-copy="edit-link">Kopyala</button></div>
-    <p class="fine">Bunu başkasına gönderme, açan kişi panonu değiştirebilir.</p>
-  </div>
-  <p class="fine" id="lan-note" hidden></p>
+  <p class="fine">Açan kişi panonu görür ama değiştiremez. Panoyu sonra değiştirirsen yeni bağlantı gönder.</p>
+  <p class="fine" id="share-note" hidden></p>
   <div class="row end"><button data-close>Kapat</button></div>
 </dialog>
 
@@ -99,6 +97,6 @@
 </dialog>
 
 <div id="toast" role="status" popover="manual"></div>
-<script type="module" src="/app.js"></script>
+<script type="module" src="app.js"></script>
 </body>
 </html>
